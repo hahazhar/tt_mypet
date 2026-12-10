@@ -5,7 +5,7 @@
  * Clock : 25.175 MHz (VGA pixel clock), 640x480 @ 60 Hz.
  * The pet lives on an 8x8 "LED matrix" drawn in the middle of the screen.
  *
- * Needs only hvsync_generator.v, which every VGA Playground preset includes.
+ * Self-contained: project.v is the only source file (works in any VGA Playground preset).
  *
  * Controls (Gamepad Pmod, or the playground's gamepad buttons / keyboard):
  *   A or Start  open menu / confirm / new egg after death
@@ -59,8 +59,8 @@ module tt_um_hahazhar_mypet #(
   // ---------------------------------------------------------------- VGA timing
   wire hsync, vsync, display_on;
   wire [9:0] hpos, vpos;
-  hvsync_generator hvsync_gen (
-      .clk(clk), .reset(~rst_n), .hsync(hsync), .vsync(vsync),
+  pet_vga_timing vga_timing (
+      .clk(clk), .rst_n(rst_n), .hsync(hsync), .vsync(vsync),
       .display_on(display_on), .hpos(hpos), .vpos(vpos)
   );
 
@@ -390,6 +390,35 @@ module tt_um_hahazhar_mypet #(
   assign uio_oe  = 8'b1000_0001;
 
   wire _unused = &{ena, uio_in, gp_y, gp_up, gp_down, gp_x, gp_l, gp_r, gp_present, 1'b0};
+endmodule
+
+/*
+ * pet_vga_timing — 640x480 @ 60 Hz sync generator, same timing as the playground's
+ * hvsync_generator.v, but with an explicit reset on every register so the
+ * gate-level simulation starts from known values.
+ */
+module pet_vga_timing (
+    input  wire       clk,
+    input  wire       rst_n,
+    output reg        hsync,
+    output reg        vsync,
+    output wire       display_on,
+    output reg  [9:0] hpos,
+    output reg  [9:0] vpos
+);
+  always @(posedge clk) begin
+    if (!rst_n) begin
+      hpos <= 10'd0; vpos <= 10'd0; hsync <= 1'b1; vsync <= 1'b1;
+    end else begin
+      hsync <= ~(hpos >= 10'd656 && hpos <= 10'd751);  // active low
+      vsync <= ~(vpos >= 10'd490 && vpos <= 10'd491);  // active low
+      if (hpos == 10'd799) begin
+        hpos <= 10'd0;
+        vpos <= (vpos == 10'd524) ? 10'd0 : vpos + 1'b1;
+      end else hpos <= hpos + 1'b1;
+    end
+  end
+  assign display_on = (hpos < 10'd640) && (vpos < 10'd480);
 endmodule
 
 /*
