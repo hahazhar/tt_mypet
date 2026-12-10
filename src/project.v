@@ -56,11 +56,21 @@ module tt_um_hahazhar_mypet #(
 
   wire fast = ui_in[7];
 
+  // ---------------------------------------------------------------- reset
+  // Every register is reset asynchronously (the reset pin forces the flip-flop directly),
+  // so gate-level simulation never keeps unknown values. The reset is released in step
+  // with the clock, two clocks after rst_n goes high.
+  reg [1:0] rst_sync;
+  always @(posedge clk or negedge rst_n)
+    if (!rst_n) rst_sync <= 2'b00;
+    else rst_sync <= {rst_sync[0], 1'b1};
+  wire rst_ok = rst_sync[1];
+
   // ---------------------------------------------------------------- VGA timing
   wire hsync, vsync, display_on;
   wire [9:0] hpos, vpos;
   pet_vga_timing vga_timing (
-      .clk(clk), .rst_n(rst_n), .hsync(hsync), .vsync(vsync),
+      .clk(clk), .rst_n(rst_ok), .hsync(hsync), .vsync(vsync),
       .display_on(display_on), .hpos(hpos), .vpos(vpos)
   );
 
@@ -76,8 +86,8 @@ module tt_um_hahazhar_mypet #(
   wire sec_tick   = fast ? fast_tick : real_sec;            // 1 game second
   wire smp_tick   = (hpos == 10'd2) && (vpos == 10'd0);      // 60 Hz button sampling
   wire stp_tick   = (hpos == 10'd4) && (vpos == 10'd0);      // 60 Hz step sampling
-  always @(posedge clk)
-    if (!rst_n) fc <= 6'd0;
+  always @(posedge clk or negedge rst_ok)
+    if (!rst_ok) fc <= 6'd0;
     else if (frame_tick) fc <= (fc == 6'd59) ? 6'd0 : fc + 1'b1;
   wire half = (fc >= 6'd30);  // toggles twice a second
 
@@ -85,7 +95,7 @@ module tt_um_hahazhar_mypet #(
   wire gp_b, gp_y, gp_select, gp_start, gp_up, gp_down, gp_left, gp_right;
   wire gp_a, gp_x, gp_l, gp_r, gp_present;
   pet_gamepad gamepad (
-      .rst_n(rst_n), .clk(clk),
+      .rst_n(rst_ok), .clk(clk),
       .pmod_data(ui_in[6]), .pmod_clk(ui_in[5]), .pmod_latch(ui_in[4]),
       .buttons({gp_b, gp_y, gp_select, gp_start, gp_up, gp_down,
                 gp_left, gp_right, gp_a, gp_x, gp_l, gp_r}),
@@ -94,8 +104,8 @@ module tt_um_hahazhar_mypet #(
 
   reg  [3:0] pin_s1, pin_s2;  // ui_in[3:0], synchronised
   reg  [7:0] prev;
-  always @(posedge clk) begin
-    if (!rst_n) begin
+  always @(posedge clk or negedge rst_ok) begin
+    if (!rst_ok) begin
       pin_s1 <= 4'd0; pin_s2 <= 4'd0;
     end else begin
       pin_s1 <= ui_in[3:0];
@@ -106,8 +116,8 @@ module tt_um_hahazhar_mypet #(
   // [0] pin left  [1] pin OK  [2] pin back  [3] pad left  [4] pad right
   // [5] pad B (back)  [6] pad A or Start (OK)  [7] pad Select (mute)
   wire [7:0] lvl = {gp_select, gp_a | gp_start, gp_b, gp_right, gp_left, pin_s2[2:0]};
-  always @(posedge clk)
-    if (!rst_n) prev <= 8'd0;
+  always @(posedge clk or negedge rst_ok)
+    if (!rst_ok) prev <= 8'd0;
     else if (smp_tick) prev <= lvl;
   wire [7:0] hit = smp_tick ? (lvl & ~prev) : 8'd0;
   wire pin_ok   = hit[1];
@@ -123,8 +133,8 @@ module tt_um_hahazhar_mypet #(
   // then ignore the switch for ~270 ms (16 frames). Allows up to ~4 steps/s.
   reg       t_prev;
   reg [3:0] lock;
-  always @(posedge clk) begin
-    if (!rst_n) begin
+  always @(posedge clk or negedge rst_ok) begin
+    if (!rst_ok) begin
       t_prev <= 1'b0; lock <= 4'd0;
     end else if (stp_tick) begin
       t_prev <= pin_s2[3];
@@ -136,8 +146,8 @@ module tt_um_hahazhar_mypet #(
 
   // ---------------------------------------------------------------- randomness
   reg [15:0] lfsr;
-  always @(posedge clk)
-    if (!rst_n) lfsr <= 16'hACE1;
+  always @(posedge clk or negedge rst_ok)
+    if (!rst_ok) lfsr <= 16'hACE1;
     else lfsr <= {1'b0, lfsr[15:1]} ^ (lfsr[0] ? 16'hB400 : 16'h0000);
 
   // ---------------------------------------------------------------- game state
@@ -155,8 +165,8 @@ module tt_um_hahazhar_mypet #(
   wire day_tick   = sec_tick && (hod == 5'd23) && (minute == 6'd59) && (sec == 6'd30);
   wire alive      = (stage == BABY) || (stage == ADULT);
 
-  always @(posedge clk) begin
-    if (!rst_n) begin
+  always @(posedge clk or negedge rst_ok) begin
+    if (!rst_ok) begin
       stage <= EGG; form <= 2'd0; hunger <= 4'd15; happy <= 4'd15; poop <= 2'd0;
       sick <= 1'b0; care_miss <= 4'd0; neglect <= 3'd0; sec <= 6'd0; minute <= 6'd0;
       dq <= 6'd0; age_h <= 5'd0; mode <= M_PET; item <= I_FEED; react_t <= 2'd0;
@@ -378,7 +388,7 @@ module tt_um_hahazhar_mypet #(
                    (in_box && attention && half) ? 6'b11_00_00 :  // flashing red frame
                    6'b00_00_00;
   reg [5:0] rgb;
-  always @(posedge clk) if (!rst_n) rgb <= 6'd0; else rgb <= pix;
+  always @(posedge clk or negedge rst_ok) if (!rst_ok) rgb <= 6'd0; else rgb <= pix;
 
   // TinyVGA Pmod: {hsync, B0, G0, R0, vsync, B1, G1, R1}
   assign uo_out = {hsync, rgb[0], rgb[2], rgb[4], vsync, rgb[1], rgb[3], rgb[5]};
@@ -406,7 +416,7 @@ module pet_vga_timing (
     output reg  [9:0] hpos,
     output reg  [9:0] vpos
 );
-  always @(posedge clk) begin
+  always @(posedge clk or negedge rst_n) begin
     if (!rst_n) begin
       hpos <= 10'd0; vpos <= 10'd0; hsync <= 1'b1; vsync <= 1'b1;
     end else begin
@@ -439,7 +449,7 @@ module pet_gamepad (
   reg [1:0]  data_s, clk_s, latch_s;
   reg        clk_prev, latch_prev;
   reg [11:0] shift_reg, data_reg;
-  always @(posedge clk) begin
+  always @(posedge clk or negedge rst_n) begin
     if (!rst_n) begin
       data_s <= 2'b0; clk_s <= 2'b0; latch_s <= 2'b0;
       clk_prev <= 1'b0; latch_prev <= 1'b0;
